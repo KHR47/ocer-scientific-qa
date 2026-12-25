@@ -21,6 +21,9 @@ models:
 retrieval:
   scope: paper     # search only within the question's own paper
   pool_top_k: 10   # passages taken from each baseline for labeling
+  encode_batch_size: 64
+  rerank_batch_size: 64
+  rerank_max_length: 512
 
 evaluation:
   precision_at: [5]

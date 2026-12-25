@@ -11,6 +11,8 @@ dynamic = ["dependencies"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# Needs torch. Install on Colab and Kaggle only.
+models = ["sentence-transformers>=5.4"]
 
 [tool.setuptools.dynamic]
 dependencies = { file = ["requirements.txt"] }
