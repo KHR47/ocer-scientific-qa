@@ -1,0 +1,7 @@
+# Version C: support negatives only
+# The four versions may differ only in the values below.
+extends: base.yaml
+version: C
+slots:
+  slot1: generic
+  slot2: support_negative

@@ -1,0 +1,7 @@
+# Version A: no typed negatives
+# The four versions may differ only in the values below.
+extends: base.yaml
+version: A
+slots:
+  slot1: generic
+  slot2: generic

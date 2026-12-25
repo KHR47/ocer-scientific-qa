@@ -1,0 +1,7 @@
+# Version B: operation negatives only
+# The four versions may differ only in the values below.
+extends: base.yaml
+version: B
+slots:
+  slot1: op_negative
+  slot2: generic

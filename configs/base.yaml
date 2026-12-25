@@ -1,0 +1,45 @@
+# Shared settings. Values come from IMPLEMENTATION_PLAN.md.
+seed: 1            # used by scripts that run once; --seed overrides it
+seeds: [1, 2, 3]   # training seeds for each version
+
+data:
+  qasper:
+    name: allenai/qasper
+    revision: refs/convert/parquet
+  ratio:
+    name: maayans/RATIO
+    max_pairs_per_operation: 15000
+
+models:
+  dense: BAAI/bge-small-en-v1.5                        # B2
+  reranker: BAAI/bge-reranker-base                     # B3, and the start of OCER
+  reranker_quick_test: cross-encoder/ms-marco-MiniLM-L6-v2
+  ratio: maayans/modernbert-embed-large__ratio-all     # B4
+  labeler: Qwen/Qwen2.5-7B-Instruct
+  generator: Qwen/Qwen2.5-3B-Instruct
+
+retrieval:
+  scope: paper     # search only within the question's own paper
+  pool_top_k: 10   # passages taken from each baseline for labeling
+
+evaluation:
+  precision_at: [5]
+  recall_at: [5, 10]
+  ndcg_at: [10]
+
+training:
+  max_length: 512
+  learning_rate: 2.0e-5
+  fp16: true
+  margin_op: 1.0        # m1
+  margin_support: 1.0   # m2
+  lambda_op: 1.0        # lambda1
+  lambda_support: 1.0   # lambda2
+  retrieval_negatives: 2
+  slot1_negatives: 2
+  slot2_negatives: 2
+  save_every_minutes: 15
+  select_by: ndcg@10
+
+generation:
+  context_budgets: [512, 1024, 2048]

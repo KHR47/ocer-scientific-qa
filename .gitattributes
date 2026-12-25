@@ -1,0 +1,2 @@
+# Same line endings on Windows, Colab and Kaggle.
+* text=auto eol=lf

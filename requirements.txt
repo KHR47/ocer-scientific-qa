@@ -1,0 +1,3 @@
+# Do NOT add torch, or packages that depend on it (sentence-transformers, accelerate, ...).
+# Colab and Kaggle already provide a GPU build of torch, and the PC does not need it.
+pyyaml>=6.0

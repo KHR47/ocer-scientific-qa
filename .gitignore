@@ -1,0 +1,29 @@
+# Leading slashes matter: "data/" alone would also ignore src/ocer/data/.
+# labels/ holds hand-made labels and must stay tracked.
+/data/
+/outputs/
+
+# Model weights
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+
+# Secrets
+.env
+.env.*
+*.token
+
+# Unpublished proposal
+/Nahid proposal.pdf
+
+# Python and tools
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+/build/
+/dist/
+.claude/settings.local.json
