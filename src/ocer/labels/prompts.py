@@ -37,7 +37,8 @@ OPERATION_MEANING = {
 }
 OPERATION_RULES = """Rules:
 - A number, a yes/no answer, or a detail of the paper's own setup (which dataset, baseline, metric, language or model size) is other.
-- "How do they do X?" is address only if X is a problem. If X is just a step in the work, it is other."""
+- "How do they do X?" is address only if the question itself names a problem or obstacle.
+- Asking how something is measured, computed, built, selected or evaluated is other."""
 
 QUESTION_TAGS = {
     "type": (TYPE_MEANING, TYPE_RULES),
@@ -73,9 +74,19 @@ def kind_prompt(kind: str, title: str, section: str, text: str) -> str:
             f"{kind}: {TYPE_MEANING[kind]}\nA. Yes\nB. No\n\nLetter:")
 
 
+def main_kind_prompt(title: str, section: str, text: str) -> str:
+    """Asked as well as `kind_prompt`, which also accepts passages that only mention a kind."""
+    options = "\n".join(f"{letter}. {name}: {text_}" for letter, (name, text_)
+                        in zip(letters(len(TYPE_MEANING)), TYPE_MEANING.items()))
+    return (f"Here is one passage from a paper.\n\nPaper: {title}\nSection: {section}\n"
+            f"Passage: {text}\n\nWhat kind of information is this passage mainly about? "
+            "Ignore things that it only mentions.\n"
+            f"{options}\n\nLetter:")
+
+
 def prompt_id(model: str) -> str:
     """Changes when the model or any prompt changes, so old and new scores never mix."""
     parts = [model, SYSTEM, *(question_prompt(tag, "", "") for tag in QUESTION_TAGS),
-             answer_prompt("", [""], "", "", ""),
+             answer_prompt("", [""], "", "", ""), main_kind_prompt("", "", ""),
              *(kind_prompt(kind, "", "", "") for kind in TYPE_MEANING)]
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:8]

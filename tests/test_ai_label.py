@@ -6,10 +6,12 @@ import pytest
 from ocer.io import read_jsonl, write_jsonl
 from ocer.labels import ai_label
 from ocer.labels.prompts import (
-    TYPE_MEANING, answer_prompt, kind_prompt, letters, prompt_id, question_prompt,
+    TYPE_MEANING, answer_prompt, kind_prompt, letters, main_kind_prompt, prompt_id,
+    question_prompt,
 )
 
-TEXTS = ["ANSWER one.", "SOME of it.", "KIND only.", "KIND again.", "Off topic.", "Off again."]
+FILL = " and nine more words to make it long enough here"
+TEXTS = [t + FILL for t in ("ANSWER", "SOME", "KIND", "KIND", "Off", "Off")]
 PASSAGES = [{"passage_id": f"P_{i}", "paper_id": "P", "title": "T", "section": "S", "text": t,
              "split": "train"} for i, t in enumerate(TEXTS)]
 QUESTIONS = [{"question_id": f"q{i}", "paper_id": "P", "question": text, "operation": None,
@@ -18,22 +20,25 @@ QUESTIONS = [{"question_id": f"q{i}", "paper_id": "P", "question": text, "operat
              for i, text in enumerate(["How many?", "Which other thing?", "How much?"])]
 
 
-SETTINGS = {"answer_limit": 0.5, "kind_yes": 0.6, "kind_no": 0.4}
+SETTINGS = {"answer_limit": 0.5, "kind_yes": 0.9, "main_yes": 0.5, "kind_no": 0.1,
+            "min_passage_words": 10}
 
 
 def fake_choose(prompts, n):
     """Reads the passage text, so a mixed-up order gives wrong labels."""
-    result = np.full((len(prompts), n), 0.01)
+    result = np.full((len(prompts), n), 0.02)
     for row, prompt in zip(result, prompts):
         if "Their answer" in prompt:
             best = 0 if "ANSWER" in prompt or "SOME" in prompt else 1
         elif "Does this passage contain" in prompt:
             best = 0 if "KIND" in prompt or "ANSWER" in prompt else 1
+        elif "mainly about" in prompt:
+            best = 1 if "KIND" in prompt or "ANSWER" in prompt else 0
         elif n == 4:
             best = 3  # operation: other
         else:
             best = 5 if "Question: Which other" in prompt else 1
-        row[best] = 0.9
+        row[best] = 0.95
     return result
 
 
@@ -61,20 +66,25 @@ def test_prompts():
         assert TYPE_MEANING[kind] in kind_prompt(kind, "T", "S", "text")
     assert "- ten\n- 10\n" in answer_prompt("Q", ["ten", "10"], "T", "S", "text")
     assert "F. other" in question_prompt("type", "T", "Q")
+    assert "F. other" in main_kind_prompt("T", "S", "text")
     assert letters(4) == "ABCD"
     assert prompt_id("a") == prompt_id("a") != prompt_id("b")
 
 
-@pytest.mark.parametrize("gold, answer, kind, expected", [
-    (True, 0.0, 0.0, "positive"),            # people decide what is positive
-    (False, 0.9, 0.9, "possible_positive"),  # and only people
-    (False, 0.5, 0.0, "possible_positive"),
-    (False, 0.4, 0.6, "support_negative"),
-    (False, 0.4, 0.5, "unsure"),
-    (False, 0.4, 0.4, "type_negative"),
+@pytest.mark.parametrize("gold, answer, kind, main, words, expected", [
+    (True, 0.0, 0.0, 0.0, 1, "positive"),              # people decide what is positive
+    (False, 0.9, 0.9, 0.9, 50, "possible_positive"),   # and only people
+    (False, 0.5, 0.0, 0.0, 50, "possible_positive"),
+    (False, 0.4, 0.9, 0.5, 50, "support_negative"),
+    (False, 0.4, 0.9, 0.4, 50, "unsure"),              # only mentions the right kind
+    (False, 0.4, 0.5, 0.9, 50, "unsure"),
+    (False, 0.4, 0.1, 0.4, 50, "type_negative"),
+    (False, 0.4, 0.1, 0.5, 50, "unsure"),
+    (False, 0.4, 0.1, 0.0, 9, "unsure"),               # too short
 ])
-def test_final_label(gold, answer, kind, expected):
-    row = {"is_gold": gold, "answer_score": answer, "kind_score": kind}
+def test_final_label(gold, answer, kind, main, words, expected):
+    row = {"is_gold": gold, "answer_score": answer, "kind_score": kind, "main_score": main,
+           "words": words}
     assert ai_label.final_label(row, SETTINGS) == expected
 
 
@@ -118,8 +128,19 @@ def test_continues_after_a_disconnect(workspace, monkeypatch):
 
     monkeypatch.setattr(ai_label, "load_chooser", lambda *_: counting)
     run_main(monkeypatch)
-    assert len(asked) == 12  # one question left: 6 passages, 2 prompts each
+    assert len(asked) == 18  # one question left: 6 passages, 3 prompts each
     assert list(read_jsonl(final)) == complete and not part.exists()
+
+
+def test_stops_at_the_time_limit_and_continues(workspace, monkeypatch, capsys):
+    monkeypatch.setattr(ai_label, "QUESTIONS_PER_STEP", 1)
+    run_main(monkeypatch, "--max-minutes", "0.0000001")
+    folder = workspace / "labels" / "train"
+    assert "STOPPED" in capsys.readouterr().out
+    assert len(list(read_jsonl(folder / "passage_scores.part.jsonl"))) == 6
+    assert not (folder / "passage_scores.jsonl").exists()
+    run_main(monkeypatch)
+    assert len(list(read_jsonl(folder / "passage_labels.jsonl"))) == 12
 
 
 def test_changed_limits_need_no_model(workspace, monkeypatch):

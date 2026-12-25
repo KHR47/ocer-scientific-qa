@@ -5,9 +5,9 @@
 Needs the B1, B2 and B3 runs of the same split and limit. Progress is saved as it
 goes: run the same command again to continue after a disconnect.
 
-The model answers two yes/no questions about each passage: does it give the answer that
-people wrote, and does it contain the kind of information the question wants? The scores
-are saved, so the limits in the config can be changed without running the model again.
+The model answers three questions about each passage: does it give the answer that people
+wrote, does it contain the kind of information the question wants, and is it mainly about
+that kind? The scores are saved, so the limits in the config can be changed without running the model again.
 
 QASPER's marked evidence stays the only source of positives. The model scores it too,
 without being told that it is marked, which shows how often it agrees with people.
@@ -23,7 +23,8 @@ from ocer.config import config_from_args
 from ocer.io import read_jsonl, should_skip, write_jsonl
 from ocer.labels.llm import load_chooser
 from ocer.labels.prompts import (
-    QUESTION_TAGS, answer_prompt, kind_prompt, prompt_id, question_prompt,
+    QUESTION_TAGS, TYPE_MEANING, answer_prompt, kind_prompt, main_kind_prompt, prompt_id,
+    question_prompt,
 )
 from ocer.paths import ocer_dir
 from ocer.retrieval.common import load_passages, load_questions, retrieval_parser, run_dir
@@ -51,9 +52,14 @@ def final_label(row: dict, settings: dict) -> str:
         return "positive"
     if row["answer_score"] >= settings["answer_limit"]:
         return "possible_positive"
-    if row["kind_score"] >= settings["kind_yes"]:
+    if row["words"] < settings["min_passage_words"]:
+        return "unsure"  # fragments such as "models." teach nothing
+    is_main = row["main_score"] >= settings["main_yes"]
+    if row["kind_score"] >= settings["kind_yes"] and is_main:
         return "support_negative"
-    return "type_negative" if row["kind_score"] <= settings["kind_no"] else "unsure"
+    if row["kind_score"] <= settings["kind_no"] and not is_main:
+        return "type_negative"
+    return "unsure"
 
 
 def make_pool(question: dict, rankings: list[list[str]], top_k: int) -> list[str]:
@@ -73,7 +79,7 @@ def tag_questions(questions: list[dict], titles: dict[str, str], choose) -> list
 
 def score_passages(questions: list[dict], types: dict[str, str], pools: dict[str, list[str]],
                    passages: dict[str, dict], choose, max_words: int) -> list[dict]:
-    """Probability of "yes" to both questions, for every question and pool passage."""
+    """The three scores, from 0 to 1, for every question and pool passage."""
     items = [(q, passages[i]) for q in questions for i in pools[q["question_id"]]]
     texts = {p["passage_id"]: " ".join(p["text"].split()[:max_words]) for _, p in items}
     answers = choose([answer_prompt(q["question"], q["answers"], p["title"], p["section"],
@@ -82,10 +88,18 @@ def score_passages(questions: list[dict], types: dict[str, str], pools: dict[str
     keys = sorted({(types[q["question_id"]], p["passage_id"]) for q, p in items})
     kinds = dict(zip(keys, choose([kind_prompt(kind, passages[i]["title"], passages[i]["section"],
                                                texts[i]) for kind, i in keys], 2), strict=True))
+    ids = sorted(texts)
+    mains = dict(zip(ids, choose([main_kind_prompt(passages[i]["title"], passages[i]["section"],
+                                                   texts[i]) for i in ids], len(TYPE_MEANING)),
+                     strict=True))
+    position = {kind: i for i, kind in enumerate(TYPE_MEANING)}
     return [{"question_id": q["question_id"], "passage_id": p["passage_id"],
+             "words": len(p["text"].split()),
              "is_gold": p["passage_id"] in q["gold_passage_ids"],
              "answer_score": round(float(answer[0]), 4),
-             "kind_score": round(float(kinds[types[q["question_id"]], p["passage_id"]][0]), 4)}
+             "kind_score": round(float(kinds[types[q["question_id"]], p["passage_id"]][0]), 4),
+             "main_score": round(float(
+                 mains[p["passage_id"]][position[types[q["question_id"]]]]), 4)}
             for (q, p), answer in zip(items, answers, strict=True)]
 
 
@@ -129,7 +143,9 @@ def report(questions: list[dict], rows: list[dict], runs: dict[str, dict[str, li
               "", "Passages at or above each limit, `gives the answer`:",
               *limit_table(rows, "answer_score"),
               "", "Passages at or above each limit, `right kind of information`:",
-              *limit_table(rows, "kind_score")]
+              *limit_table(rows, "kind_score"),
+              "", "Passages at or above each limit, `mainly about the right kind`:",
+              *limit_table(rows, "main_score")]
 
     labels = {(r["question_id"], r["passage_id"]): r["label"] for r in rows}
     labeled = {r["question_id"] for r in rows}
@@ -160,7 +176,7 @@ def examples(questions: list[dict], rows: list[dict], passages: dict[str, dict],
         for row in list({r["question_id"]: r for r in group}.values())[:per_label]:
             words = " ".join(passages[row["passage_id"]]["text"].split()[:60])
             lines.append(f"\n[{name}] {row['passage_id']} answer {row['answer_score']:.2f}, "
-                         f"kind {row['kind_score']:.2f}\n"
+                         f"kind {row['kind_score']:.2f}, main {row['main_score']:.2f}\n"
                          f"  Q ({types[row['question_id']]}): {text[row['question_id']]}\n"
                          f"  P: {words}")
     return "\n".join(lines)
@@ -179,6 +195,8 @@ def load_progress(path: Path, version: str, overwrite: bool) -> list[dict]:
 def main() -> None:
     parser = retrieval_parser("Label questions and passages with a language model.")
     parser.add_argument("--examples", type=int, default=0, help="print N examples of each label")
+    parser.add_argument("--max-minutes", type=float,
+                        help="save and stop after this long; run again to continue")
     args = parser.parse_args()
     if args.split == "test":
         raise SystemExit("The test split stays untouched until stage 6.")
@@ -236,7 +254,13 @@ def main() -> None:
                 write_jsonl(progress, rows)
                 saved = now
                 left = (remaining - labeled) * (now - start) / labeled / 60
-                print(f"Saved {labeled:,} of {remaining:,} passages, about {left:.0f} minutes left")
+                print(f"Saved {labeled:,} of {remaining:,} passages, about {left:.0f} minutes left",
+                      flush=True)
+            if args.max_minutes and labeled < remaining and now - start > 60 * args.max_minutes:
+                write_jsonl(progress, rows)
+                print(f"STOPPED at the time limit, not finished: {labeled:,} of {remaining:,} "
+                      "passages done in this run. Progress is saved. Run again to continue.")
+                return
         write_jsonl(final, rows)
         progress.unlink(missing_ok=True)
         if labeled:
