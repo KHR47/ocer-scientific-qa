@@ -7,12 +7,16 @@ from pathlib import Path
 from ocer.io import atomic_path
 
 LABELS_DIR = Path("labels")
-OPERATIONS = ("address", "broaden", "specify", "other")
-OPERATION_COLUMNS = ("number", "question_id", "paper_title", "question", "operation", "notes")
+# The allowed values of each tag column.
+TAGS = {
+    "type": ("method", "data", "evaluation", "result", "background", "other"),
+    "operation": ("address", "broaden", "specify", "other"),
+}
+QUESTION_COLUMNS = ("number", "question_id", "paper_title", "question", *TAGS, "notes")
 
 
-def operations_path(folder: Path, split: str) -> Path:
-    return folder / f"question_operations_{split}.csv"
+def questions_path(folder: Path, split: str) -> Path:
+    return folder / f"question_types_{split}.csv"
 
 
 def write_sheet(path: Path, columns: tuple[str, ...], rows: list[dict]) -> None:

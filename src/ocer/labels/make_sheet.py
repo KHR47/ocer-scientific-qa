@@ -7,16 +7,16 @@ import random
 from pathlib import Path
 
 from ocer.config import config_from_args
-from ocer.labels.sheets import LABELS_DIR, OPERATION_COLUMNS, operations_path, write_sheet
+from ocer.labels.sheets import LABELS_DIR, QUESTION_COLUMNS, TAGS, questions_path, write_sheet
 from ocer.retrieval.common import load_passages, load_questions, retrieval_parser
 
 
-def operation_rows(questions: list[dict], titles: dict[str, str], seed: int) -> list[dict]:
+def question_rows(questions: list[dict], titles: dict[str, str], seed: int) -> list[dict]:
     """Shuffle, so that the first N rows are a random sample whatever N is."""
     questions = sorted(questions, key=lambda q: q["question_id"])
     random.Random(seed).shuffle(questions)
     return [{"number": i, "question_id": q["question_id"], "paper_title": titles[q["paper_id"]],
-             "question": " ".join(q["question"].split()), "operation": "", "notes": ""}
+             "question": " ".join(q["question"].split()), **dict.fromkeys(TAGS, ""), "notes": ""}
             for i, q in enumerate(questions, start=1)]
 
 
@@ -28,8 +28,8 @@ def main() -> None:
     questions = load_questions(args.split, args.limit)
     titles = {paper_id: passages[0]["title"]
               for paper_id, passages in load_passages(questions).items()}
-    path = operations_path(args.labels_dir, args.split)
-    write_sheet(path, OPERATION_COLUMNS, operation_rows(questions, titles, config["seed"]))
+    path = questions_path(args.labels_dir, args.split)
+    write_sheet(path, QUESTION_COLUMNS, question_rows(questions, titles, config["seed"]))
     print(f"Wrote {len(questions)} questions to {path}")
 
 

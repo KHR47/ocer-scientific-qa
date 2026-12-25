@@ -25,6 +25,12 @@ retrieval:
   rerank_batch_size: 64
   rerank_max_length: 512
 
+ai_labels:
+  batch_size: 16
+  max_passage_words: 400   # 99% of passages are shorter than 250 words
+  min_confidence: 0.5      # below this, a label becomes `unsure`
+  save_every_minutes: 5
+
 evaluation:
   precision_at: [5]
   recall_at: [5, 10]
