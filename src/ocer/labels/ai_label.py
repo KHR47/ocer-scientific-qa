@@ -5,8 +5,12 @@
 Needs the B1, B2 and B3 runs of the same split and limit. Progress is saved as it
 goes: run the same command again to continue after a disconnect.
 
-QASPER's marked evidence stays the only source of positives. The model labels it
-too, without being told that it is marked, which shows how often it agrees with people.
+The model answers two yes/no questions about each passage: does it give the answer that
+people wrote, and does it contain the kind of information the question wants? The scores
+are saved, so the limits in the config can be changed without running the model again.
+
+QASPER's marked evidence stays the only source of positives. The model scores it too,
+without being told that it is marked, which shows how often it agrees with people.
 """
 
 import time
@@ -19,15 +23,16 @@ from ocer.config import config_from_args
 from ocer.io import read_jsonl, should_skip, write_jsonl
 from ocer.labels.llm import load_chooser
 from ocer.labels.prompts import (
-    PASSAGE_ANSWERS, QUESTION_TAGS, passage_prompt, prompt_id, question_prompt,
+    QUESTION_TAGS, answer_prompt, kind_prompt, prompt_id, question_prompt,
 )
 from ocer.paths import ocer_dir
 from ocer.retrieval.common import load_passages, load_questions, retrieval_parser, run_dir
 
 RUNS = ("B1", "B2", "B3")
 NEGATIVES = ("type_negative", "support_negative")
-LABELS = ("positive", "possible_positive", "partial", *NEGATIVES, "unsure")
+LABELS = ("positive", "possible_positive", *NEGATIVES, "unsure")
 QUESTIONS_PER_STEP = 20
+LIMITS = (0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.9)
 
 
 def label_dir(split: str, limit: int | None = None) -> Path:
@@ -39,14 +44,16 @@ def pick(probabilities: np.ndarray, names: tuple[str, ...]) -> tuple[str, float]
     return names[best], round(float(probabilities[best]), 4)
 
 
-def final_label(is_gold: bool, answer: str, confidence: float, minimum: float) -> str:
-    """Only people decide what is positive. An unmarked passage that seems to answer
-    the question becomes `possible_positive`, which is used neither way."""
-    if is_gold:
+def final_label(row: dict, settings: dict) -> str:
+    """Only people decide what is positive. An unmarked passage that seems to give the
+    answer becomes `possible_positive`, which is used neither way."""
+    if row["is_gold"]:
         return "positive"
-    if confidence < minimum:
-        return "unsure"
-    return "possible_positive" if answer == "answers" else answer
+    if row["answer_score"] >= settings["answer_limit"]:
+        return "possible_positive"
+    if row["kind_score"] >= settings["kind_yes"]:
+        return "support_negative"
+    return "type_negative" if row["kind_score"] <= settings["kind_no"] else "unsure"
 
 
 def make_pool(question: dict, rankings: list[list[str]], top_k: int) -> list[str]:
@@ -64,30 +71,45 @@ def tag_questions(questions: list[dict], titles: dict[str, str], choose) -> list
     return rows
 
 
-def label_passages(questions: list[dict], types: dict[str, str], pools: dict[str, list[str]],
-                   passages: dict[str, dict], choose, settings: dict) -> list[dict]:
+def score_passages(questions: list[dict], types: dict[str, str], pools: dict[str, list[str]],
+                   passages: dict[str, dict], choose, max_words: int) -> list[dict]:
+    """Probability of "yes" to both questions, for every question and pool passage."""
     items = [(q, passages[i]) for q in questions for i in pools[q["question_id"]]]
-    prompts = [passage_prompt(q["question"], types[q["question_id"]], p["title"], p["section"],
-                              " ".join(p["text"].split()[:settings["max_passage_words"]]))
-               for q, p in items]
-    rows = []
-    for (q, p), probabilities in zip(items, choose(prompts, len(PASSAGE_ANSWERS)), strict=True):
-        answer, confidence = pick(probabilities, PASSAGE_ANSWERS)
-        is_gold = p["passage_id"] in q["gold_passage_ids"]
-        rows.append({
-            "question_id": q["question_id"], "passage_id": p["passage_id"],
-            "label": final_label(is_gold, answer, confidence, settings["min_confidence"]),
-            "ai_answer": answer, "confidence": confidence,
-            "source": "qasper" if is_gold else "llm", "human_checked": False,
-        })
-    return rows
+    texts = {p["passage_id"]: " ".join(p["text"].split()[:max_words]) for _, p in items}
+    answers = choose([answer_prompt(q["question"], q["answers"], p["title"], p["section"],
+                                    texts[p["passage_id"]]) for q, p in items], 2)
+    # The kind does not depend on the question, so each passage is asked once per kind.
+    keys = sorted({(types[q["question_id"]], p["passage_id"]) for q, p in items})
+    kinds = dict(zip(keys, choose([kind_prompt(kind, passages[i]["title"], passages[i]["section"],
+                                               texts[i]) for kind, i in keys], 2), strict=True))
+    return [{"question_id": q["question_id"], "passage_id": p["passage_id"],
+             "is_gold": p["passage_id"] in q["gold_passage_ids"],
+             "answer_score": round(float(answer[0]), 4),
+             "kind_score": round(float(kinds[types[q["question_id"]], p["passage_id"]][0]), 4)}
+            for (q, p), answer in zip(items, answers, strict=True)]
+
+
+def label_rows(scores: list[dict], settings: dict) -> list[dict]:
+    return [{**row, "label": final_label(row, settings),
+             "source": "qasper" if row["is_gold"] else "llm", "human_checked": False}
+            for row in scores]
 
 
 def share(count: int, total: int) -> str:
     return f"{count} of {total} ({count / total:.0%})" if total else "0 of 0"
 
 
-def report(questions: list[dict], rows: list[dict], runs: dict[str, dict[str, list[str]]]) -> str:
+def limit_table(rows: list[dict], score: str) -> list[str]:
+    """How many marked and unmarked passages reach each limit. A useful score separates them."""
+    marked = [r[score] for r in rows if r["is_gold"]]
+    others = [r[score] for r in rows if not r["is_gold"]]
+    return ["  limit | marked by people | not marked"] + [
+        f"  {limit:5.2f} | {sum(s >= limit for s in marked) / max(1, len(marked)):16.0%}"
+        f" | {sum(s >= limit for s in others) / max(1, len(others)):10.0%}" for limit in LIMITS]
+
+
+def report(questions: list[dict], rows: list[dict], runs: dict[str, dict[str, list[str]]],
+           settings: dict) -> str:
     lines = ["AI labels, not checked by a person", ""]
     for tag, (meaning, _) in QUESTION_TAGS.items():
         counts = Counter(q[tag] for q in questions)
@@ -98,13 +120,16 @@ def report(questions: list[dict], rows: list[dict], runs: dict[str, dict[str, li
     lines += ["", f"Labeled {len(rows):,} passages: "
               + ", ".join(f"{name} {counts[name]:,}" for name in LABELS)]
 
-    gold = Counter(r["ai_answer"] for r in rows if r["source"] == "qasper")
-    total = sum(gold.values())
+    gold = [r for r in rows if r["is_gold"]]
+    says_answer = sum(r["answer_score"] >= settings["answer_limit"] for r in gold)
+    says_kind = sum(r["kind_score"] >= settings["kind_yes"] for r in gold)
     lines += ["", "Agreement with people, on evidence marked in QASPER:",
-              f"  AI says it answers, fully or partly: "
-              f"{share(gold['answers'] + gold['partial'], total)}",
-              f"  AI wrongly says right kind, no answer: {share(gold['support_negative'], total)}",
-              f"  AI wrongly says wrong kind: {share(gold['type_negative'], total)}"]
+              f"  AI says it gives the answer or part of it: {share(says_answer, len(gold))}",
+              f"  AI says it has the kind of information wanted: {share(says_kind, len(gold))}",
+              "", "Passages at or above each limit, `gives the answer`:",
+              *limit_table(rows, "answer_score"),
+              "", "Passages at or above each limit, `right kind of information`:",
+              *limit_table(rows, "kind_score")]
 
     labels = {(r["question_id"], r["passage_id"]): r["label"] for r in rows}
     labeled = {r["question_id"] for r in rows}
@@ -122,15 +147,20 @@ def report(questions: list[dict], rows: list[dict], runs: dict[str, dict[str, li
 
 
 def examples(questions: list[dict], rows: list[dict], passages: dict[str, dict],
-             types: dict[str, str], per_label: int) -> str:
-    """A few labels of each kind to read, each from a different question if possible."""
+             tags: list[dict], per_label: int) -> str:
+    """Some tags and labels to read, each from a different question if possible."""
     text = {q["question_id"]: q["question"] for q in questions}
-    lines = []
-    for label in ("possible_positive", "partial", *NEGATIVES):
-        found = {r["question_id"]: r for r in rows if r["label"] == label}
-        for row in list(found.values())[:per_label]:
+    types = {t["question_id"]: t["type"] for t in tags}
+    lines = ["", "Question tags:"]
+    lines += [f"  {t['type']} | {t['operation']} | {text[t['question_id']]}" for t in tags[:40]]
+    groups = {"marked by people, but AI says no answer":
+              [r for r in rows if r["is_gold"] and r["answer_score"] < 0.5]}
+    groups |= {name: [r for r in rows if r["label"] == name] for name in LABELS[1:]}
+    for name, group in groups.items():
+        for row in list({r["question_id"]: r for r in group}.values())[:per_label]:
             words = " ".join(passages[row["passage_id"]]["text"].split()[:60])
-            lines.append(f"\n[{label}, {row['confidence']:.2f}] {row['passage_id']}\n"
+            lines.append(f"\n[{name}] {row['passage_id']} answer {row['answer_score']:.2f}, "
+                         f"kind {row['kind_score']:.2f}\n"
                          f"  Q ({types[row['question_id']]}): {text[row['question_id']]}\n"
                          f"  P: {words}")
     return "\n".join(lines)
@@ -156,8 +186,7 @@ def main() -> None:
     settings = config["ai_labels"]
     name = config["models"]["labeler"]
     top_k = config["retrieval"]["pool_top_k"]
-    version = (f"{prompt_id(name)}-k{top_k}-c{settings['min_confidence']}"
-               f"-w{settings['max_passage_words']}")
+    version = f"{prompt_id(name)}-k{top_k}-w{settings['max_passage_words']}"
 
     questions = load_questions(args.split, args.limit)
     papers = load_passages(questions)
@@ -171,12 +200,11 @@ def main() -> None:
         runs[run] = {r["question_id"]: r["passage_ids"] for r in read_jsonl(path)}
 
     folder = label_dir(args.split, args.limit)
-    tags_path, final = folder / "question_tags.jsonl", folder / "passage_labels.jsonl"
-    progress = folder / "passage_labels.part.jsonl"
+    tags_path, final = folder / "question_tags.jsonl", folder / "passage_scores.jsonl"
+    progress = folder / "passage_scores.part.jsonl"
     if should_skip(final, args.overwrite):
         tags = load_progress(tags_path, version, False)
         rows = load_progress(final, version, False)
-        types = {t["question_id"]: t["type"] for t in tags}
     else:
         tags = load_progress(tags_path, version, args.overwrite)
         rows = load_progress(progress, version, args.overwrite)
@@ -195,12 +223,12 @@ def main() -> None:
         pools = {q["question_id"]: make_pool(
             q, [runs[run][q["question_id"]] for run in RUNS], top_k) for q in todo}
         remaining = sum(len(pool) for pool in pools.values())
-        print(f"Labeling {remaining:,} passages for {len(todo)} questions ({len(done)} done before)")
+        print(f"Scoring {remaining:,} passages for {len(todo)} questions, {len(done)} done before")
         start = saved = time.monotonic()
         labeled = 0
         for i in range(0, len(todo), QUESTIONS_PER_STEP):
-            new = label_passages(todo[i:i + QUESTIONS_PER_STEP], types, pools, passages, choose,
-                                 settings)
+            new = score_passages(todo[i:i + QUESTIONS_PER_STEP], types, pools, passages, choose,
+                                 settings["max_passage_words"])
             rows += [{**r, "version": version} for r in new]
             labeled += len(new)
             now = time.monotonic()
@@ -213,12 +241,13 @@ def main() -> None:
         progress.unlink(missing_ok=True)
         if labeled:
             print(f"Speed: {60 * labeled / (time.monotonic() - start):,.0f} passages per minute")
-        print(f"Saved {final}")
 
-    text = report(tags, rows, runs)
-    print("\n" + text)
+    # Labels are always made again from the scores, so changed limits take effect.
+    rows = label_rows(rows, settings)
+    write_jsonl(folder / "passage_labels.jsonl", rows)
+    print(f"Saved labels in {folder}\n\n" + report(tags, rows, runs, settings))
     if args.examples:
-        print(examples(questions, rows, passages, types, args.examples))
+        print(examples(questions, rows, passages, tags, args.examples))
 
 
 if __name__ == "__main__":

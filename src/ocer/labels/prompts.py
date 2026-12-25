@@ -44,10 +44,6 @@ QUESTION_TAGS = {
     "operation": (OPERATION_MEANING, OPERATION_RULES),
 }
 
-# The order matches the letters A to D in passage_prompt.
-PASSAGE_ANSWERS = ("answers", "partial", "support_negative", "type_negative")
-
-
 def letters(count: int) -> str:
     return "ABCDEFGH"[:count]
 
@@ -60,21 +56,26 @@ def question_prompt(tag: str, title: str, question: str) -> str:
             f"{rules}\n\nPaper: {title}\nQuestion: {question}\n\nLetter:")
 
 
-def passage_prompt(question: str, question_type: str, title: str, section: str, text: str) -> str:
-    wanted = TYPE_MEANING[question_type]
-    return (f"Does this passage answer the question?\n\nPaper: {title}\nQuestion: {question}\n"
-            f"The question wants this kind of information: {wanted}.\n\n"
-            f"Section: {section}\nPassage: {text}\n\n"
-            "A. The passage answers the question.\n"
-            "B. The passage gives only part of the answer.\n"
-            "C. The passage does not answer the question, but it does contain the kind of "
-            "information the question wants.\n"
-            "D. The passage does not answer the question, and it contains a different kind of "
-            "information.\n\nLetter:")
+def answer_prompt(question: str, answers: list[str], title: str, section: str, text: str) -> str:
+    """Option A is yes. The known answer makes this much easier than judging alone."""
+    known = "\n".join(f"- {' '.join(answer.split()[:60])}" for answer in answers)
+    return (f"People read a paper and answered a question about it.\n\nPaper: {title}\n"
+            f"Question: {question}\nTheir answer:\n{known}\n\n"
+            f"Here is one passage from the paper.\nSection: {section}\nPassage: {text}\n\n"
+            "Does this passage give the answer, a part of it, or a fact that supports it? "
+            "Being on the same topic is not enough.\nA. Yes\nB. No\n\nLetter:")
+
+
+def kind_prompt(kind: str, title: str, section: str, text: str) -> str:
+    """Option A is yes. The question is left out, so the answer cannot depend on it."""
+    return (f"Here is one passage from a paper.\n\nPaper: {title}\nSection: {section}\n"
+            f"Passage: {text}\n\nDoes this passage contain the following kind of information?\n"
+            f"{kind}: {TYPE_MEANING[kind]}\nA. Yes\nB. No\n\nLetter:")
 
 
 def prompt_id(model: str) -> str:
-    """Changes when the model or any prompt changes, so old and new labels never mix."""
+    """Changes when the model or any prompt changes, so old and new scores never mix."""
     parts = [model, SYSTEM, *(question_prompt(tag, "", "") for tag in QUESTION_TAGS),
-             *(passage_prompt("", name, "", "", "") for name in TYPE_MEANING)]
+             answer_prompt("", [""], "", "", ""),
+             *(kind_prompt(kind, "", "", "") for kind in TYPE_MEANING)]
     return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()[:8]

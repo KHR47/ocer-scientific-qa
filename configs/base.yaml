@@ -26,9 +26,11 @@ retrieval:
   rerank_max_length: 512
 
 ai_labels:
-  batch_size: 16
+  batch_size: 32
   max_passage_words: 400   # 99% of passages are shorter than 250 words
-  min_confidence: 0.5      # below this, a label becomes `unsure`
+  answer_limit: 0.5        # at or above: may give the answer, so never a negative
+  kind_yes: 0.6            # at or above: right kind of information
+  kind_no: 0.4             # at or below: wrong kind; between the two: `unsure`
   save_every_minutes: 5
 
 evaluation:
