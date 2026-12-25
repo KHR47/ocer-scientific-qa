@@ -5,7 +5,7 @@ import pytest
 
 from ocer.evaluation import evaluate
 from ocer.io import read_jsonl, write_jsonl
-from ocer.retrieval import bm25, dense, rerank
+from ocer.retrieval import bm25, check_reranker, dense, rerank
 from ocer.retrieval.common import load_passages, load_questions, rank
 
 TEXTS = {"P1": ["We use cats.", "The dataset has dogs.", "Nothing here."],
@@ -95,3 +95,13 @@ def test_commands_from_files_to_table(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["x", "--config", str(config), "--split", "test"])
     with pytest.raises(SystemExit):
         evaluate.main()
+
+
+def test_reranker_check_finds_differences():
+    def scorer(bonus):
+        return lambda pairs: np.array([(w := len(p)) + bonus * (w % 2) for _, p in pairs], float)
+    saved = rerank.search(QUESTIONS, PAPERS, scorer(0))
+    assert check_reranker.compare_runs(saved, saved) == {
+        "mean_difference": 0, "max_difference": 0, "same_top5": 1}
+    other = check_reranker.compare_runs(saved, rerank.search(QUESTIONS, PAPERS, scorer(3)))
+    assert other["max_difference"] == 3

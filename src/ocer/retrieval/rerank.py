@@ -3,6 +3,8 @@
     python -m ocer.retrieval.rerank --config configs/base.yaml --split validation
 """
 
+import sys
+
 from ocer.config import config_from_args
 from ocer.io import should_skip
 from ocer.retrieval.common import (
@@ -23,7 +25,7 @@ def load_scorer(name: str, max_length: int, batch_size: int):
 
     def score(pairs: list[tuple[str, str]]):
         # Raw scores: the default sigmoid rounds high scores to the same value in fp16.
-        return model.predict(pairs, batch_size=batch_size, show_progress_bar=True,
+        return model.predict(pairs, batch_size=batch_size, show_progress_bar=sys.stderr.isatty(),
                              activation_fn=torch.nn.Identity())
 
     return score

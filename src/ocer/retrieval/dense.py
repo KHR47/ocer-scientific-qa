@@ -3,6 +3,7 @@
     python -m ocer.retrieval.dense --config configs/base.yaml --split validation --method B2
 """
 
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -54,7 +55,7 @@ def load_encoder(name: str, batch_size: int):
         model.half()
 
     def encode(texts: list[str]) -> np.ndarray:
-        vectors = model.encode(texts, batch_size=batch_size, show_progress_bar=True)
+        vectors = model.encode(texts, batch_size=batch_size, show_progress_bar=sys.stderr.isatty())
         vectors = np.asarray(vectors, dtype=np.float32)
         return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
 
