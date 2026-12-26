@@ -1,0 +1,7 @@
+# Version H: ordinary hard negatives, chosen without AI labels
+# The versions may differ only in the values below.
+extends: base.yaml
+version: H
+slots:
+  slot1: unmarked
+  slot2: unmarked

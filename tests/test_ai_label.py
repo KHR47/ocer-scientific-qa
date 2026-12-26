@@ -144,6 +144,16 @@ def test_stops_at_the_time_limit_and_continues(workspace, monkeypatch, capsys):
     assert len(list(read_jsonl(folder / "passage_labels.jsonl"))) == 12
 
 
+def test_tags_only_needs_no_runs(workspace, monkeypatch):
+    for path in (workspace / "runs" / "train").iterdir():
+        path.unlink()
+    run_main(monkeypatch, "--tags-only")
+    folder = workspace / "labels" / "train"
+    assert [p.name for p in folder.iterdir()] == ["question_tags.jsonl"]
+    assert [t["type"] for t in read_jsonl(folder / "question_tags.jsonl")] == [
+        "data", "other", "data"]
+
+
 def test_type_is_confirmed_by_any_marked_passage():
     row = {"answer_score": 0, "kind_score": 0, "words": 50}
     scores = [{**row, "question_id": q, "is_gold": gold, "main_score": main} for q, gold, main in [

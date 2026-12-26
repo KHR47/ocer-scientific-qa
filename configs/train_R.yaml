@@ -1,0 +1,7 @@
+# Version R: random negatives only
+# The versions may differ only in the values below.
+extends: base.yaml
+version: R
+slots:
+  slot1: random
+  slot2: random

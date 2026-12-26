@@ -6,12 +6,13 @@ from ocer.config import config_from_args, load_config, make_parser
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 
-# The table in IMPLEMENTATION_PLAN.md, stage 5.
 SLOTS = {
-    "A": ("generic", "generic"),
-    "B": ("op_negative", "generic"),
-    "C": ("generic", "support_negative"),
-    "D": ("op_negative", "support_negative"),
+    "R": ("random", "random"),
+    "H": ("unmarked", "unmarked"),
+    "A": ("any_negative", "any_negative"),
+    "B": ("type_negative", "any_negative"),
+    "C": ("any_negative", "support_negative"),
+    "D": ("type_negative", "support_negative"),
 }
 
 

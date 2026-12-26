@@ -193,6 +193,15 @@ def examples(questions: list[dict], rows: list[dict], passages: dict[str, dict],
     return "\n".join(lines)
 
 
+def save_tags(path: Path, questions: list[dict], titles: dict[str, str], choose,
+              version: str) -> list[dict]:
+    tags = [{**t, "source": "llm", "human_checked": False, "version": version}
+            for t in tag_questions(questions, titles, choose)]
+    write_jsonl(path, tags)
+    print(f"Tagged {len(tags)} questions")
+    return tags
+
+
 def load_progress(path: Path, version: str, overwrite: bool) -> list[dict]:
     if overwrite or not path.exists():
         return []
@@ -208,6 +217,8 @@ def main() -> None:
     parser.add_argument("--examples", type=int, default=0, help="print N examples of each label")
     parser.add_argument("--max-minutes", type=float,
                         help="save and stop after this long; run again to continue")
+    parser.add_argument("--tags-only", action="store_true",
+                        help="tag the questions only, which needs no baseline runs")
     args = parser.parse_args()
     if args.split == "test":
         raise SystemExit("The test split stays untouched until stage 6.")
@@ -221,6 +232,14 @@ def main() -> None:
     papers = load_passages(questions)
     passages = {p["passage_id"]: p for group in papers.values() for p in group}
     titles = {paper_id: group[0]["title"] for paper_id, group in papers.items()}
+    folder = label_dir(args.split, args.limit)
+    tags_path, final = folder / "question_tags.jsonl", folder / "passage_scores.jsonl"
+    progress = folder / "passage_scores.part.jsonl"
+    if args.tags_only:
+        if not should_skip(tags_path, args.overwrite):
+            choose = load_chooser(name, settings["batch_size"])
+            save_tags(tags_path, questions, titles, choose, version)
+        return
     runs = {}
     for run in RUNS:
         path = run_dir(args.split, args.limit) / f"{run}.jsonl"
@@ -228,9 +247,6 @@ def main() -> None:
             raise SystemExit(f"{path} not found. Run the baselines on this split first.")
         runs[run] = {r["question_id"]: r["passage_ids"] for r in read_jsonl(path)}
 
-    folder = label_dir(args.split, args.limit)
-    tags_path, final = folder / "question_tags.jsonl", folder / "passage_scores.jsonl"
-    progress = folder / "passage_scores.part.jsonl"
     if should_skip(final, args.overwrite):
         tags = load_progress(tags_path, version, False)
         rows = load_progress(final, version, False)
@@ -239,10 +255,7 @@ def main() -> None:
         rows = load_progress(progress, version, args.overwrite)
         choose = load_chooser(name, settings["batch_size"])
         if not tags:
-            tags = [{**t, "source": "llm", "human_checked": False, "version": version}
-                    for t in tag_questions(questions, titles, choose)]
-            write_jsonl(tags_path, tags)
-            print(f"Tagged {len(tags)} questions")
+            tags = save_tags(tags_path, questions, titles, choose, version)
         types = {t["question_id"]: t["type"] for t in tags}
 
         done = {r["question_id"] for r in rows}

@@ -1,7 +1,7 @@
-# Version A: no typed negatives
-# The four versions may differ only in the values below.
+# Version A: checked negatives, ignoring their type
+# The versions may differ only in the values below.
 extends: base.yaml
 version: A
 slots:
-  slot1: generic
-  slot2: generic
+  slot1: any_negative
+  slot2: any_negative

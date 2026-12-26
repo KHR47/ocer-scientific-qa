@@ -44,15 +44,14 @@ training:
   max_length: 512
   learning_rate: 2.0e-5
   fp16: true
-  margin_op: 1.0        # m1
-  margin_support: 1.0   # m2
-  lambda_op: 1.0        # lambda1
-  lambda_support: 1.0   # lambda2
-  retrieval_negatives: 2
-  slot1_negatives: 2
-  slot2_negatives: 2
-  save_every_minutes: 15
-  select_by: ndcg@10
+  epochs: 4
+  batch_size: 4         # examples of 5 passages each
+  accumulate: 2         # batches per update
+  warmup: 0.1
+  weight_decay: 0.01
+  margin: 1.0           # on raw scores
+  lambda: 1.0
+  save_every_minutes: 10
 
 generation:
   context_budgets: [512, 1024, 2048]

@@ -1,7 +1,7 @@
-# Version D: OCER, both typed negatives
-# The four versions may differ only in the values below.
+# Version D: OCER, one negative of each kind
+# The versions may differ only in the values below.
 extends: base.yaml
 version: D
 slots:
-  slot1: op_negative
+  slot1: type_negative
   slot2: support_negative
