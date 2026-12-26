@@ -104,7 +104,14 @@ def score_passages(questions: list[dict], types: dict[str, str], pools: dict[str
 
 
 def label_rows(scores: list[dict], settings: dict) -> list[dict]:
+    """`type_confirmed` is true if some marked evidence is mainly about the question's type.
+
+    If none is, the type is probably wrong, and so are the question's negatives.
+    """
+    confirmed = {row["question_id"] for row in scores
+                 if row["is_gold"] and row["main_score"] >= settings["main_yes"]}
     return [{**row, "label": final_label(row, settings),
+             "type_confirmed": row["question_id"] in confirmed,
              "source": "qasper" if row["is_gold"] else "llm", "human_checked": False}
             for row in scores]
 
@@ -156,9 +163,13 @@ def report(questions: list[dict], rows: list[dict], runs: dict[str, dict[str, li
             f"{label} {top[label] / max(1, sum(top.values())):.0%}" for label in LABELS))
 
     per_question = Counter((r["question_id"], r["label"]) for r in rows)
-    enough = sum(all(per_question[q, n] >= 2 for n in NEGATIVES) for q in labeled)
-    lines += ["", f"Questions with at least 2 of each negative kind: "
-              f"{share(enough, len(questions))}"]
+    confirmed = {r["question_id"] for r in rows if r["type_confirmed"]}
+    lines += ["", f"Questions whose type fits the marked evidence: "
+              f"{share(len(confirmed), len(questions))}"]
+    for least in (1, 2):
+        enough = sum(all(per_question[q, n] >= least for n in NEGATIVES) for q in confirmed)
+        lines.append(f"  and with at least {least} of each negative kind: "
+                     f"{share(enough, len(questions))}")
     return "\n".join(lines)
 
 

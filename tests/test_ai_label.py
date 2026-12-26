@@ -106,7 +106,8 @@ def test_full_run(workspace, monkeypatch, capsys):
     assert [r["source"] for r in rows[:2]] == ["qasper", "llm"]
     text = capsys.readouterr().out
     assert "the answer or part of it: 2 of 2 (100%)" in text
-    assert "each negative kind: 2 of 3 (67%)" in text
+    assert "fits the marked evidence: 2 of 3 (67%)" in text
+    assert "at least 2 of each negative kind: 2 of 3 (67%)" in text
     assert "B1: positive 20%, possible_positive 20%, type_negative 20%, " \
            "support_negative 40%" in text
     assert "Q (data): How" in text and "other | other | Which other thing?" in text
@@ -141,6 +142,15 @@ def test_stops_at_the_time_limit_and_continues(workspace, monkeypatch, capsys):
     assert not (folder / "passage_scores.jsonl").exists()
     run_main(monkeypatch)
     assert len(list(read_jsonl(folder / "passage_labels.jsonl"))) == 12
+
+
+def test_type_is_confirmed_by_any_marked_passage():
+    row = {"answer_score": 0, "kind_score": 0, "words": 50}
+    scores = [{**row, "question_id": q, "is_gold": gold, "main_score": main} for q, gold, main in [
+        ("a", True, 0.1), ("a", True, 0.5), ("a", False, 0.0),
+        ("b", True, 0.4), ("b", False, 0.9)]]
+    confirmed = [r["type_confirmed"] for r in ai_label.label_rows(scores, SETTINGS)]
+    assert confirmed == [True, True, True, False, False]
 
 
 def test_changed_limits_need_no_model(workspace, monkeypatch):

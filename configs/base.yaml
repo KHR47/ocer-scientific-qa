@@ -28,7 +28,7 @@ retrieval:
 ai_labels:
   batch_size: 32
   max_passage_words: 400   # 99% of passages are shorter than 250 words
-  answer_limit: 0.5        # at or above: may give the answer, so never a negative
+  answer_limit: 0.1        # at or above: may give the answer, so never a negative
   kind_yes: 0.9            # right kind: contains it at least this surely, and
   main_yes: 0.5            #   is mainly about it at least this surely
   kind_no: 0.1             # wrong kind: at or below this, and not mainly about it
